@@ -583,8 +583,10 @@ def resume():
     info = status()
     # Items still queued (and the one cut off by the reboot) must have been
     # checked, or "no update" is meaningless.
-    planned = [n for n in q.get("todo", []) + [q.get("attempted")]
-               if n and n not in q["done"] + q["failed"]]
+    planned = []
+    for n in q.get("todo", []) + [q.get("attempted")]:
+        if n and n not in q["done"] + q["failed"] + planned:
+            planned.append(n)
     info = recheck(planned, info)
     for n in planned:
         if n in info and unknown(info[n]):
