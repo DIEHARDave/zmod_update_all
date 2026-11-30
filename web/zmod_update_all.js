@@ -95,13 +95,32 @@
     if (!window.confirm('Install all ' + count + ' update(s)? Plugins go ' +
         'first; Z-Mod, Klipper or Moonraker reboot the printer and the ' +
         'queue carries on after each reboot.')) return
+    var inFluidd = !document.querySelector('.machine-update-panel')
     busy = true
     render()
-    api('/machine/update/full', { method: 'POST' }).catch(function (e) {
+    api('/machine/update/full', { method: 'POST' }).then(function () {
+      // Mainsail opens its update dialog for the progress messages; Fluidd
+      // shows nothing, so take Fluidd users to the console.
+      if (inFluidd) toConsole()
+    }, function (e) {
       window.alert('Update all failed: ' + e.message)
     }).then(function () {
       setTimeout(refreshCount, 5000)
     })
+  }
+
+  // Fluidd is a Vue 2 app: the root element carries the router.
+  function toConsole() {
+    var el = document.getElementById('app')
+    var vm = el && el.__vue__
+    var router = vm && (vm.$router || (vm.$root && vm.$root.$router))
+    var msg = 'Update all is running. Progress shows in the console; the ' +
+      'printer reboots by itself when needed. Do not power it off.'
+    if (router) {
+      router.push('/console').catch(function () {})
+    } else {
+      window.alert(msg + ' Open the Console page to follow it.')
+    }
   }
 
   function makeButton(cls) {

@@ -50,8 +50,9 @@ through the same queue as `UPDATE_ALL`:
 
 The button shows how many updates the queue would install and hides when
 there are none. It skips System/OS packages and broken repos, updates
-plugins first, and resumes after each reboot. Progress shows in the update
-dialog and in the console.
+plugins first, and resumes after each reboot. Progress shows in the console;
+Mainsail also opens its update dialog. Fluidd has no such dialog, so the
+button switches Fluidd to the Console page once the run starts.
 
 How it works, without changing any Zmod file:
 
