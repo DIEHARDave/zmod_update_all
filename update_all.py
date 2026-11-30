@@ -22,6 +22,7 @@ import json
 import re
 import shutil
 import os
+import socket
 import sys
 import time
 import traceback
@@ -130,6 +131,51 @@ def wait_ready(limit=300):
         if time.time() > end:
             return False
         time.sleep(5)
+
+
+def wait_network(limit=300):
+    """After a boot Moonraker can start before DNS works; every git fetch
+    then fails and Moonraker marks the repo invalid until the next
+    refresh. Wait until github.com resolves before asking for one."""
+    end = time.time() + limit
+    while True:
+        try:
+            socket.getaddrinfo("github.com", 443)
+            return True
+        except OSError:
+            pass
+        if time.time() > end:
+            log("github.com still does not resolve, refreshing anyway.")
+            return False
+        time.sleep(5)
+
+
+def unknown(info):
+    """Moonraker could not check this updater (failed fetch at boot):
+    its state says nothing about whether it is up to date."""
+    return (info.get("is_valid") is False or info.get("version") == "?"
+            or info.get("remote_version") == "?")
+
+
+def recheck(names, info, tries=3):
+    """Refresh each updater in names that Moonraker could not check, one
+    by one, a few times. Returns the fresh status."""
+    for attempt in range(tries):
+        bad = [n for n in names if n in info and unknown(info[n])]
+        if not bad:
+            break
+        log(f"Not checked yet: {', '.join(bad)}, refreshing them "
+            f"(try {attempt + 1}/{tries}).")
+        if attempt:
+            time.sleep(20)
+        for name in bad:
+            try:
+                request("POST", "/machine/update/refresh", {"name": name},
+                        timeout=600)
+            except Exception as e:
+                log(f"Refresh of {name} failed: {e}")
+        info = status()
+    return info
 
 
 def has_update(info):
@@ -505,7 +551,7 @@ def start(check, reboot):
             say("Nothing left to update.", complete=True)
             return
 
-    q = {"started": time.time(), "reboot": reboot, "done": [],
+    q = {"started": time.time(), "reboot": reboot, "todo": todo, "done": [],
          "failed": [], "attempted": None, "attempts": {},
          "need_reboot": False}
     work(q, todo)
@@ -528,12 +574,26 @@ def resume():
         return
     # We just rebooted, so everything updated so far is loaded.
     q["need_reboot"] = False
+    wait_network()
     if not refresh(retry_for=600):
         say("Could not check for updates after the reboot, queue stopped. "
             "Run UPDATE_ALL again.", complete=True)
         drop_queue()
         return
     info = status()
+    # Items still queued (and the one cut off by the reboot) must have been
+    # checked, or "no update" is meaningless.
+    planned = [n for n in q.get("todo", []) + [q.get("attempted")]
+               if n and n not in q["done"] + q["failed"]]
+    info = recheck(planned, info)
+    for n in planned:
+        if n in info and unknown(info[n]):
+            q["failed"].append(n)
+            if q.get("attempted") == n:
+                q["attempted"] = None
+            say(f"{n}: Moonraker could not check it after the reboot "
+                f"({problem(info[n]) or 'version unknown'}), leaving it "
+                "out. Run UPDATE_ALL again later.")
     name = q.get("attempted")
     if name:
         q["attempted"] = None
@@ -552,7 +612,11 @@ def resume():
         drop_queue()
         say("A print is running, queue stopped. Run UPDATE_ALL later.", complete=True)
         return
-    todo, _ = plan(info, exclude=q["done"] + q["failed"])
+    todo, skipped = plan(info, exclude=q["done"] + q["failed"])
+    for n, reason in skipped:
+        if n in planned:
+            q["failed"].append(n)
+            say(f"Skipping {describe(n, info[n])}: {reason}.")
     if not q["reboot"]:
         todo = [n for n in todo if not reboots(n)]
     if todo:
